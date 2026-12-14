@@ -6,6 +6,14 @@
 [build.environment]
   NODE_VERSION = "22.24.0"
 
+[dev]
+  command = "npm run web"
+  targetPort = 5174
+  port = 8889
+
+[functions]
+  node_bundler = "esbuild"
+
 [[redirects]]
   from = "/*"
   to = "/index.html"
