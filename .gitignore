@@ -1,0 +1,10 @@
+node_modules/
+.netlify/
+dist/
+.DS_Store
+.env
+.env.*
+!.env.example
+server/*.db
+server/*.db-*
+npm-debug.log*

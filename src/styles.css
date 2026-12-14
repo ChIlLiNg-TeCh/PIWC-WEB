@@ -1,0 +1,66 @@
+/* Global styles and reusable Tailwind component classes. */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap");
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* Set consistent borders, typography, and keyboard focus behavior. */
+  * {
+    @apply border-slate-200;
+  }
+  body {
+    @apply m-0 bg-slate-50 text-slate-800 antialiased;
+  }
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    @apply outline-none;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    @apply ring-2 ring-church-gold ring-offset-2;
+  }
+}
+
+@layer components {
+  /* Shared visual primitives keep forms, cards, and tables consistent. */
+  .card {
+    @apply rounded-2xl border border-slate-100 bg-white shadow-card;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-church-blue px-5 py-3 text-sm font-semibold text-white transition hover:bg-church-navy disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-gold {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-church-gold px-5 py-3 text-sm font-semibold text-church-navy transition hover:bg-yellow-400;
+  }
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-church-blue transition hover:bg-slate-50;
+  }
+  .field {
+    @apply w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-church-blue focus:ring-2 focus:ring-church-blue/10;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-semibold text-slate-700;
+  }
+  .page-title {
+    @apply text-2xl font-bold text-church-blue md:text-3xl;
+  }
+  .table-wrap {
+    @apply overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-card;
+  }
+  .table-base {
+    @apply w-full min-w-[760px] text-left text-sm;
+  }
+  .table-base th {
+    @apply bg-slate-50 px-5 py-4 font-semibold text-slate-500;
+  }
+  .table-base td {
+    @apply px-5 py-4;
+  }
+}
