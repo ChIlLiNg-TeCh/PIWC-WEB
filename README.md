@@ -6,7 +6,7 @@ code; deployment-specific instructions are in [DEPLOYMENT.md](./DEPLOYMENT.md).
 
 ## 1. Overview
 
-The portal is a single-origin React application with an Express API and SQLite
+The portal is a single-origin React application with an Express API and PostgreSQL
 database. It is intended for authorized church officers, not public member
 self-service. Officers can maintain member records, groups, attendance,
 announcements, and portal accounts.
@@ -29,18 +29,15 @@ announcements, and portal accounts.
 Browser
   └── React 18 single-page app
         └── same-origin /api requests
-              └── Express 4 API
-                    └── SQLite database
+              └── Express API on Netlify Functions
+                    └── Netlify Database (PostgreSQL)
 ```
 
-- **Development:** Vite serves the frontend on port `5174` and proxies `/api`
-  requests to Express on port `3001`.
-- **Production:** Express serves the Vite build from `dist/` and the API from
-  the same origin. A trusted HTTPS reverse proxy should terminate TLS and
-  forward requests to the app.
-- **Database:** SQLite is configured for one running application instance.
-  The production database must be on persistent writable storage outside the
-  application directory.
+- **Development:** Netlify Dev serves the frontend and API together on port `8889`.
+- **Production:** Netlify serves the Vite build from `dist/` and routes `/api`
+  and `/healthz` to the API Function on the same origin.
+- **Database:** Netlify Database persists portal records and applies the Drizzle
+  migrations for the deploy's database branch.
 
 Principal source files:
 
@@ -48,7 +45,9 @@ Principal source files:
 - `src/pages/` — feature screens.
 - `src/components/` — shared layout, controls, and CSV import.
 - `src/api.js` — same-origin API helper.
-- `server/index.js` — API, authentication, validation, schema, and migrations.
+- `server/index.js` — API routes, authorization, and validation.
+- `netlify/functions/api.mjs` — function entry point and database connection.
+- `db/schema.ts` — PostgreSQL schema used to generate migrations.
 - `memberGroups.js` and `memberOptions.js` — age groups, statuses, and officer
   titles.
 
@@ -162,10 +161,10 @@ assigned member leader. Admins and District Pastors can assign a leader from
 the member list.
 
 **Current limitation:** there is no in-app department create, edit, or delete
-workflow. Production startup does not populate departments. A clean production
+workflow. Deployment does not populate departments. A clean production
 database therefore has an empty department list until departments are
 provisioned through a reviewed administrative process. See
-[Deployment notes](./DEPLOYMENT.md#sqlite-deployment-limits).
+[deployment notes](./DEPLOYMENT.md#existing-records).
 
 ### Bulk member import
 
@@ -183,7 +182,7 @@ full_name,gender,date_of_birth,phone,whatsapp,email,home_address,town,marital_st
 homecell name, and `shepherd_email` must match an existing officer designated
 as a shepherd. Duplicate email addresses or matching normalized name-and-phone
 identities are rejected. Validation errors cancel the entire import; no valid
-rows are inserted until all rows pass. The CSV request body limit is 5 MB.
+rows are inserted until all rows pass. The CSV request body limit is 4 MiB.
 
 ### Attendance
 
@@ -231,7 +230,7 @@ The attendance API accepts a payload in this shape:
 
 ## 5. Data model
 
-SQLite creates or migrates these tables at startup:
+Netlify creates these PostgreSQL tables from the deployment migrations:
 
 | Table | Purpose |
 |---|---|
@@ -242,6 +241,8 @@ SQLite creates or migrates these tables at startup:
 | `attendance` | Per-member attendance, unique by member/date/service |
 | `attendance_guest_counts` | Non-member count, unique by date/service |
 | `announcements` | Published announcements and timestamps |
+| `api_settings` | Server-generated portal session signing key |
+| `login_attempts` | Shared sign-in rate limits |
 
 `members.homecell_id` references a homecell; `members.shepherd_id` references
 an eligible portal user. Department and homecell leader IDs reference member
@@ -318,58 +319,13 @@ Member list filters include `search`, `department`, `gender`, `maritalStatus`,
 
 ## 7. Local development and validation
 
-### Requirements
+Use Node.js 22.24 and the Netlify CLI. Run `npm install`, initialize the local
+database with `netlify database migrations apply`, then run `npm run dev` to open
+the portal at `http://localhost:8889`. Vite alone does not serve the API.
 
-- Node.js `>=22.22.2`
-- npm
-
-### Start development servers
-
-```sh
-npm ci
-npm run dev
-```
-
-The frontend is served at `http://localhost:5174`; the API listens on
-`http://localhost:3001`. Vite requires port `5174` to be available.
-
-Development startup uses `server/piwc.db` unless `DATABASE_PATH` is set. When
-there is no member data, development startup may seed sample departments and
-announcements, but it does not create sample member records. If no Admin exists
-and no initial Admin environment variables are set, a local Admin password is
-generated and printed by the server; do not use that development behavior for
-production.
-
-### Build and production start
-
-```sh
-npm run build
-npm start
-```
-
-`npm start` forces production mode and requires production configuration. The
-server refuses to start without a built `dist/index.html`, persistent database
-path, trusted-proxy configuration, HTTPS application origin, JWT secret, and
-initial Admin credentials. See [DEPLOYMENT.md](./DEPLOYMENT.md) for all
-settings, reverse-proxy requirements, and backup/recovery steps.
-
-Available package scripts are `dev`, `server`, `start`, `web`, `build`,
-`test`, `format`, and `preview`. `npm test` runs the built-in Node test suite.
-There is no separate lint script configured in `package.json`.
-
-### Netlify frontend
-
-The repository's [netlify.toml](./netlify.toml) configures `npm run build`,
-publishes `dist/`, and routes SPA paths to `index.html`. The Netlify Function in
-`netlify/functions/` proxies `/api/*` and `/healthz` to the separately hosted
-Express API. Set the Netlify runtime environment variable `API_ORIGIN` to the
-backend's bare HTTPS origin. The backend's `APP_ORIGIN` must be the exact
-public Netlify site origin.
-
-Netlify is not the persistent API/database host in this arrangement. Deploy
-`server/` to a Node.js host with persistent storage and configure its
-production environment separately. Follow the complete setup in
-[DEPLOYMENT.md](./DEPLOYMENT.md#netlify-frontend-with-an-external-api).
+Run `npm test` to check the portal workflows, role permissions, migration, and
+API responses against disposable PostgreSQL. For deployed administrator setup,
+database migration, and smoke checks, see [DEPLOYMENT.md](./DEPLOYMENT.md).
 
 ## 8. Security and privacy
 
@@ -382,9 +338,8 @@ production environment separately. Follow the complete setup in
   policy. Mutating requests with a foreign `Origin` are rejected.
 - API responses are marked `Cache-Control: no-store`; SQL statements use
   parameterized values and member updates use an explicit field allowlist.
-- Production HTTPS is expected at a trusted reverse proxy. The proxy must be
-  identified accurately in `TRUST_PROXY`, and direct public access to the app
-  port must be blocked.
+- Netlify handles production HTTPS. The API uses the current site origin for
+  browser requests, including on Deploy Previews.
 - Member exports, database files, backups, and profile photos contain sensitive
   information. Restrict access, encrypt backups/storage, and follow the church's
   retention and privacy policies.
@@ -395,7 +350,7 @@ The portal currently does not provide MFA or self-service password recovery.
 
 ## 9. Known limitations and operational notes
 
-1. **Department provisioning:** production startup skips development seed data,
+1. **Department provisioning:** fresh databases do not contain department rows,
    and there is no in-app department create/edit/delete API. Provision
    departments before relying on department selection in member registration.
 2. **Department filters:** the member directory's department filter contains a
@@ -405,19 +360,16 @@ The portal currently does not provide MFA or self-service password recovery.
    from attendance history.
 4. **Account recovery:** administrators can create or delete portal users,
    but there is no password reset/change screen for existing accounts.
-5. **SQLite scale:** use one application instance only. SQLite on network
-   filesystems or multiple replicas is not supported by this configuration.
-6. **Automated tests:** no project test suite is configured. Build success is
-   not a substitute for workflow and authorization testing.
+5. **Legacy records:** previously used SQLite databases are not imported by
+   the initial PostgreSQL migration.
 
 ## 10. Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| Production process exits on startup | Confirm all required variables in `DEPLOYMENT.md`; ensure `dist/index.html` exists and the database path is writable. |
-| Browser repeatedly redirects or API calls fail | Check `APP_ORIGIN`, HTTPS termination, `X-Forwarded-Proto: https`, and `TRUST_PROXY`. |
-| `/healthz` is unhealthy | Verify the database file is readable/writable and run SQLite `PRAGMA integrity_check;` on a backup copy. |
+| Sign-in fails on a fresh database | Confirm the initial Admin settings for the deploy context and use the configured email at `/login`. |
+| `/healthz` returns `503` | Check deployment migration status and database connectivity. |
+| `/healthz` returns an HTML sign-in page | Sign in to Netlify for access to the deploy before checking the portal API. |
 | Member import is rejected | Use the downloaded template, check exact headers, duplicates, validation feedback, and existing homecell/shepherd names. |
 | Department selection is empty | Provision department rows; clean production databases do not seed them automatically. |
 | A shepherd account cannot be assigned | Confirm the account has an eligible role and is designated as a shepherd in Admin Settings. |
-| SQLite reports locking or storage errors | Confirm only one app instance uses the database and that storage is persistent and writable. |

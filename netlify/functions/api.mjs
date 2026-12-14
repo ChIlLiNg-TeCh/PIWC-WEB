@@ -1,118 +1,44 @@
-const forwardedRequestHeaders = [
-  "accept",
-  "content-type",
-  "cookie",
-  "origin",
-  "user-agent",
-];
-const hopByHopHeaders = new Set([
-  "connection",
-  "content-encoding",
-  "content-length",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-]);
+import { getDatabase } from "@netlify/database";
+import { drizzle } from "drizzle-orm/netlify-db";
+import { createQueries } from "../../db/queries.js";
+import { createApp } from "../../server/index.js";
+import { createApiHandler } from "../../server/function-adapter.js";
 
-function jsonError(status, message) {
-  return new Response(JSON.stringify({ error: message }), {
-    status,
-    headers: {
-      "Cache-Control": "no-store",
-      "Content-Type": "application/json; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
-    },
+let handleApi;
+
+function createHandler() {
+  const database = getDatabase();
+  database.pool.on("error", (error) => {
+    console.error(
+      "Idle API database connection failed",
+      error.code ?? error.name,
+    );
   });
-}
-
-function getApiOrigin() {
-  const value = process.env.API_ORIGIN;
-  if (!value) return null;
-
-  const origin = new URL(value);
-  if (
-    origin.protocol !== "https:" ||
-    origin.username ||
-    origin.password ||
-    origin.pathname !== "/" ||
-    origin.search ||
-    origin.hash
-  )
-    throw new Error("API_ORIGIN must be a bare HTTPS origin");
-
-  return origin.origin;
-}
-
-export default async function proxyApi(request, context) {
-  let apiOrigin;
-  try {
-    apiOrigin = getApiOrigin();
-  } catch (error) {
-    console.error("Invalid Netlify API proxy configuration", error);
-    return jsonError(500, "API proxy is misconfigured");
-  }
-  if (!apiOrigin)
-    return jsonError(503, "API service is not configured for this deployment");
-
-  const incomingUrl = new URL(request.url);
-  if (
-    incomingUrl.pathname !== "/healthz" &&
-    !incomingUrl.pathname.startsWith("/api/")
-  )
-    return jsonError(404, "Route not found");
-
-  const upstreamUrl = new URL(
-    `${incomingUrl.pathname}${incomingUrl.search}`,
-    apiOrigin,
+  return createApiHandler(
+    createApp(createQueries(drizzle({ client: database })), {
+      adminEmail: process.env.INITIAL_ADMIN_EMAIL,
+      adminPassword: process.env.INITIAL_ADMIN_PASSWORD,
+      adminName: process.env.INITIAL_ADMIN_NAME,
+    }),
   );
-  const headers = new Headers();
-  for (const name of forwardedRequestHeaders) {
-    const value = request.headers.get(name);
-    if (value) headers.set(name, value);
-  }
-  headers.set("x-forwarded-proto", "https");
-  if (context.ip) headers.set("x-forwarded-for", context.ip);
+}
 
+export default async function api(request, context) {
   try {
-    const hasBody = !["GET", "HEAD"].includes(request.method);
-    const upstreamResponse = await fetch(upstreamUrl, {
-      method: request.method,
-      headers,
-      body: hasBody ? await request.arrayBuffer() : undefined,
-      redirect: "manual",
-    });
-    const responseHeaders = new Headers(upstreamResponse.headers);
-    for (const name of hopByHopHeaders) responseHeaders.delete(name);
-    responseHeaders.set("Cache-Control", "no-store");
-
-    if (typeof upstreamResponse.headers.getSetCookie === "function") {
-      const cookies = upstreamResponse.headers.getSetCookie();
-      if (cookies.length) {
-        responseHeaders.delete("set-cookie");
-        for (const cookie of cookies)
-          responseHeaders.append("set-cookie", cookie);
-      }
-    }
-
-    const hasNoResponseBody =
-      request.method === "HEAD" ||
-      upstreamResponse.status === 204 ||
-      upstreamResponse.status === 304;
-    return new Response(hasNoResponseBody ? null : upstreamResponse.body, {
-      status: upstreamResponse.status,
-      statusText: upstreamResponse.statusText,
-      headers: responseHeaders,
-    });
+    handleApi ??= createHandler();
+    return await handleApi(request, context);
   } catch (error) {
-    console.error("Netlify API proxy request failed", error);
-    return jsonError(502, "API service is unavailable");
+    console.error("API function failed", error.code ?? error.name);
+    return Response.json(
+      { error: "API service is unavailable" },
+      {
+        status: 503,
+        headers: { "cache-control": "no-store" },
+      },
+    );
   }
 }
 
 export const config = {
-  path: ["/api/*", "/healthz"],
+  path: ["/api", "/api/*", "/healthz"],
 };

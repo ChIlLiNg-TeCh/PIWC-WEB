@@ -13,8 +13,8 @@
                 },
                 "background": {
                     "activeOnStart": true,
-                    "beginsPattern": "VITE.*ready",
-                    "endsPattern": "Local:\\s+http://localhost:5174/"
+                    "beginsPattern": "Starting Netlify Dev|Starting local dev server",
+                    "endsPattern": "Local dev server ready: http://localhost:8889"
                 }
             },
             "presentation": {

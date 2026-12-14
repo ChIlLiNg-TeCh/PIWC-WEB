@@ -8,13 +8,16 @@ export async function api(path, options = {}) {
       ...options.headers,
     },
   });
-  // Some server errors may not include JSON, so use an empty object as a safe fallback.
-  const data = await response.json().catch(() => ({}));
+  if (response.status === 204) return {};
+  const data = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = new Error(data.error || "Request failed");
-    error.details = data.issues || [];
+    const error = new Error(
+      data?.error || `API request failed (${response.status})`,
+    );
+    error.details = data?.issues || [];
     throw error;
   }
+  if (data === null) throw new Error("The API returned an invalid response");
   return data;
 }
 
